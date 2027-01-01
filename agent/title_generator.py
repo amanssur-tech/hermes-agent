@@ -26,7 +26,7 @@ from agent.compaction.context_compressor import LEGACY_SUMMARY_PREFIX
 from agent.delegation_context import is_dispatcher_owned_worker_context
 from hermes_constants import get_hermes_home
 from session_rules.reference_labels import label_without_leading_references
-from session_rules.turns import flatten_message_text
+from session_rules.turns import flatten_message_text, is_runtime_user_text
 
 logger = logging.getLogger(__name__)
 
@@ -384,6 +384,11 @@ def build_title_input(user_message: str, title_preview: str | None = None) -> st
 def is_titleable_user_message(user_message: str, title_preview: str | None = None) -> bool:
     """False for machine-authored openers and turns that reduce to nothing once scaffolding is stripped."""
     return (isinstance(user_message, str) and bool(user_message.strip()) and not user_message.lstrip().startswith(_MACHINE_PREFIXES)
+            # A runtime notice can open a fresh session (a background-process completion, heartbeat,
+            # hook wake or cron report delivered into a chat that had no live session): the same
+            # classifier compaction uses keeps its text out of the title, so the first real user
+            # turn names the chat instead.
+            and not is_runtime_user_text(user_message)
             and bool(_summarize_user_message(user_message).strip())
             # An attachment-only opener (manual attach, no paste preview) is a
             # file drop, not a request: deriving its "title" from the message

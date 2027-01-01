@@ -681,6 +681,54 @@ class TestMaybeAutoTitle:
         assert db.sessions.get_title("sess-1") is None
         mock_auto.assert_not_called()
 
+    @pytest.mark.parametrize(
+        "opener",
+        [
+            "[IMPORTANT: Background process proc_1 exited (exit code 0).\nCommand: sleep 5]",
+            "[IMPORTANT: 2 background processes completed. 1. proc_1 exited (exit code 0)",
+            "[IMPORTANT: 2 background processes completed for this session.\n- proc_1: exit_code=0",
+            "[IMPORTANT: 2 background process results arrived while this session was busy. Treat them as one batch]",
+            "[IMPORTANT: 2 background subagent delegations completed for this session.\n- x",
+            "[Background process proc_1 heartbeat #3 — still running after 10m0s. Command: sleep 600]",
+            "[IMPORTANT: Shell hook wake. run: ls]",
+            "Cronjob Response: nightly report",
+        ],
+    )
+    def test_skips_every_runtime_notice_opener(self, tmp_path, opener):
+        """A runtime notice can open a fresh session (a background-process completion, heartbeat,
+        hook wake or cron report delivered into a chat with no live session). Its text names Hermes'
+        own notice, not the chat, so no title is made from it."""
+        assert is_titleable_user_message(opener) is False
+        db = storage_handle(tmp_path)
+        seed_session(db, "sess-1", "cli")
+        with patch("agent.title_generator.auto_title_session") as mock_auto:
+            maybe_auto_title(db, "sess-1", opener, [], persistence=db)
+        assert db.sessions.get_title("sess-1") is None
+        mock_auto.assert_not_called()
+
+    def test_runtime_notice_opener_does_not_block_the_first_real_question(self, tmp_path):
+        """Turn 1 is a notice (untitled); turn 2 is the person's first real ask and names the chat."""
+        db = storage_handle(tmp_path)
+        seed_session(db, "sess-1", "cli")
+        notice = "[IMPORTANT: 2 background processes completed for this session.\n- proc_1: exit_code=0"
+        with patch("agent.title_generator.auto_title_session"):
+            maybe_auto_title(db, "sess-1", notice, [{"role": "user", "content": notice}], persistence=db)
+        assert db.sessions.get_title("sess-1") is None
+        history = [
+            {"role": "user", "content": notice},
+            {"role": "assistant", "content": "Noted."},
+            {"role": "user", "content": "redesign the RSVP guest list"},
+        ]
+        with patch("agent.title_generator.auto_title_session"):
+            maybe_auto_title(db, "sess-1", "redesign the RSVP guest list", history, persistence=db)
+        assert db.sessions.get_title("sess-1") == "redesign the RSVP guest list"
+
+    def test_skill_invocation_opener_stays_titleable(self):
+        """The runtime-notice filter must not swallow a /skill opener: its text describes the ask."""
+        invocation = ('[IMPORTANT: The user has invoked the "alpha" skill, indicating they want you to '
+                      'follow its instructions. User request: fix the login flow.')
+        assert is_titleable_user_message(invocation) is True
+
     def test_a_multimodal_turn_counts_as_a_real_question(self, tmp_path):
         """"Here's a screenshot, fix the login" is a question, parts list or not.
 
